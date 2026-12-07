@@ -53,7 +53,6 @@
   // Which build step adds each page
   const COMING = {
     checkin: [7, 'Check people in by search or QR scan, with clear allow/refuse reasons.'],
-    members: [5, 'Add, search and open member profiles with photo and QR code.'],
     sales:   [6, 'Sell and renew packages, take payments, print receipts, cash-up.'],
     classes: [8, 'Weekly timetable, bookings, waitlists and attendance.'],
     reports: [10, 'Revenue, attendance, expiring members and exports.'],
@@ -146,8 +145,9 @@
   }
 
   async function loadGymName() {
-    const { data: s } = await db.from('settings').select('gym_name').maybeSingle();
+    const { data: s } = await db.from('settings').select('gym_name, reminder_days').maybeSingle();
     state.gymName = s?.gym_name || 'Gym';
+    state.reminderDays = s?.reminder_days || 7;
     $('#gym-name').textContent = state.gymName;
     document.title = state.gymName;
   }
@@ -158,13 +158,15 @@
   function route() {
     if (!state.me) return;
     const menu = MENUS[state.me.role];
-    let page = location.hash.slice(1);
+    // "#members/abc" -> page "members", detail "abc"
+    let [page, ...rest] = location.hash.slice(1).split('/');
+    const detail = decodeURIComponent(rest.join('/'));
     if (!menu.some(([id]) => id === page)) page = 'today';   // unknown or not allowed -> Today
     document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.page === page));
     const label = menu.find(([id]) => id === page)[1];
     const main = $('#page');
     if (page === 'today') state.me.role === 'member' ? renderMemberHome(main) : renderToday(main);
-    else if (PAGES[page]) PAGES[page](main);
+    else if (PAGES[page]) PAGES[page](main, detail);
     else renderComing(main, label, page);
     main.focus({ preventScroll: true });
   }
@@ -274,9 +276,53 @@
   // Money in rufiyaa: 600 -> "MVR 600", 99.5 -> "MVR 99.50"
   const money = (n) => 'MVR ' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2 });
 
+  // ---------- membership status (used by Members, Check-in, Sales...) ----------
+  // Looks at all of a member's packages and answers: Active / Ending soon /
+  // Expired / Frozen / Starts later / No package, plus days or visits left.
+  const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+  function memberStatus(memberships) {
+    const today = todayMV();
+    const list = (memberships || []).filter((m) => m.status !== 'cancelled');
+    if (!list.length) return { key: 'none', label: 'No package' };
+    const live = list.filter((m) => m.start_date <= today && (!m.end_date || m.end_date >= today) &&
+                                    (m.visits_left == null || m.visits_left > 0));
+    if (live.length) {
+      const m = live.sort((a, b) => String(b.end_date || '9999').localeCompare(String(a.end_date || '9999')))[0];
+      if (m.status === 'frozen') return { key: 'frozen', label: 'Frozen', m };
+      const left = m.end_date ? daysBetween(today, m.end_date) : null;
+      const detail = m.visits_left != null ? `${m.visits_left} visit${m.visits_left === 1 ? '' : 's'} left`
+                   : left === 0 ? 'ends today' : `${left} day${left === 1 ? '' : 's'} left`;
+      const soon = (left != null && left <= state.reminderDays) || (m.visits_left != null && m.visits_left <= 2);
+      return { key: soon ? 'ending' : 'active', label: soon ? 'Ending soon' : 'Active', detail, m };
+    }
+    const future = list.filter((m) => m.start_date > today).sort((a, b) => a.start_date.localeCompare(b.start_date))[0];
+    if (future) return { key: 'upcoming', label: 'Starts later', detail: 'starts ' + fmtDate(future.start_date), m: future };
+    const last = list.sort((a, b) => String(b.end_date || '').localeCompare(String(a.end_date || '')))[0];
+    const ago = last.end_date ? daysBetween(last.end_date, today) : null;
+    return { key: 'expired', label: 'Expired', detail: ago != null ? `ended ${ago} day${ago === 1 ? '' : 's'} ago` : 'no visits left', m: last };
+  }
+  const statusBadge = (st) => `<span class="badge st-${st.key}">${esc(st.label)}</span>`;
+  const fmtDate = (d) => d ? new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '\u2014';
+
+  // ---------- phone numbers ----------
+  // Accepts "7771234", "777 1234", "+960 777 1234", "9607771234" -> "+9607771234".
+  // Foreign numbers must start with "+" and their country code.
+  function normalizePhone(raw) {
+    const t = String(raw || '').trim();
+    const digits = t.replace(/[^\d]/g, '');
+    if (!digits) return null;
+    if (t.startsWith('+')) return '+' + digits;
+    if (digits.length === 7) return '+960' + digits;
+    if (digits.length === 10 && digits.startsWith('960')) return '+' + digits;
+    return null;
+  }
+  const formatPhone = (p) => { const m = String(p || '').match(/^\+960(\d{3})(\d{4})$/); return m ? `+960 ${m[1]} ${m[2]}` : (p || ''); };
+  const whatsappLink = (p) => 'https://wa.me/' + String(p || '').replace(/[^\d]/g, '');
+
   // The shared toolkit other files (setup.js, members.js...) use
   window.Gym = {
     db, state, esc, toast, money, dbError, openModal, closeModal, modalError, ROLE_NAMES,
+    todayMV, fmtDate, memberStatus, statusBadge, normalizePhone, formatPhone, whatsappLink,
     page: (id, render) => { PAGES[id] = render; },
     loadGymName,
     refresh: () => route()
