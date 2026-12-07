@@ -47,6 +47,9 @@
     member:  [['today', 'My membership', 'home'], ['book', 'Book a class', 'calendar'], ['pass', 'My pass', 'qr'], ['history', 'Payments', 'cash']]
   };
 
+  // Pages built in later steps register themselves here (see setup.js)
+  const PAGES = {};
+
   // Which build step adds each page
   const COMING = {
     checkin: [7, 'Check people in by search or QR scan, with clear allow/refuse reasons.'],
@@ -54,7 +57,6 @@
     sales:   [6, 'Sell and renew packages, take payments, print receipts, cash-up.'],
     classes: [8, 'Weekly timetable, bookings, waitlists and attendance.'],
     reports: [10, 'Revenue, attendance, expiring members and exports.'],
-    setup:   [4, 'Gym details, branches, services, packages and prices.'],
     book:    [9, 'See the timetable and book or cancel your place.'],
     pass:    [9, 'Your QR code to show at the door.'],
     history: [9, 'Your payments and receipts.']
@@ -134,17 +136,20 @@
       await db.auth.signOut();
       throw new Error('Your login works, but it isn’t linked to a staff or member profile yet. Ask the owner to link it.');
     }
-    const { data: s } = await db.from('settings').select('gym_name').maybeSingle();
-    state.gymName = s?.gym_name || 'Gym';
-
-    $('#gym-name').textContent = state.gymName;
-    document.title = state.gymName;
+    await loadGymName();
     $('#who-name').textContent = state.me.name || '';
     $('#who-role').textContent = ROLE_NAMES[state.me.role] || state.me.role;
     $('#nav').innerHTML = MENUS[state.me.role].map(([id, label, ic]) =>
       `<a href="#${id}" data-page="${id}">${icon(ic)}<span>${esc(label)}</span></a>`).join('');
     show('app');
     route();
+  }
+
+  async function loadGymName() {
+    const { data: s } = await db.from('settings').select('gym_name').maybeSingle();
+    state.gymName = s?.gym_name || 'Gym';
+    $('#gym-name').textContent = state.gymName;
+    document.title = state.gymName;
   }
 
   // =====================================================================
@@ -159,6 +164,7 @@
     const label = menu.find(([id]) => id === page)[1];
     const main = $('#page');
     if (page === 'today') state.me.role === 'member' ? renderMemberHome(main) : renderToday(main);
+    else if (PAGES[page]) PAGES[page](main);
     else renderComing(main, label, page);
     main.focus({ preventScroll: true });
   }
@@ -218,6 +224,63 @@
       <div class="card soon"><div class="sub">Coming in Step 9</div><div class="big">My membership</div>
       <p class="sub">Your package, days left, QR pass and class bookings will appear here.</p></div>`;
   }
+
+  // =====================================================================
+  // POP-UP FORMS (used by every page: "Add package", "Edit branch"...)
+  //   openModal({ title, body, submitLabel, onSubmit(form) })
+  //   onSubmit may return false (or throw) to keep the pop-up open.
+  // =====================================================================
+  const modalEl = document.createElement('div');
+  modalEl.className = 'overlay'; modalEl.hidden = true;
+  modalEl.innerHTML = `<form class="dialog" novalidate><h2 class="d-title"></h2><div class="d-body"></div>
+    <p class="error d-error" role="alert" hidden></p>
+    <div class="d-actions"><button type="button" class="ghost d-cancel">Cancel</button><button class="primary d-ok">Save</button></div></form>`;
+  document.body.appendChild(modalEl);
+  let modalSubmit = null;
+  function openModal({ title, body, submitLabel = 'Save', onSubmit }) {
+    modalEl.querySelector('.d-title').textContent = title;
+    modalEl.querySelector('.d-body').innerHTML = body;
+    modalEl.querySelector('.d-ok').textContent = submitLabel;
+    modalEl.querySelector('.d-error').hidden = true;
+    modalSubmit = onSubmit;
+    modalEl.hidden = false;
+    setTimeout(() => modalEl.querySelector('.d-body input, .d-body select, .d-body textarea')?.focus(), 30);
+    return modalEl.querySelector('form');
+  }
+  function closeModal() { modalEl.hidden = true; modalSubmit = null; }
+  function modalError(msg) { const e = modalEl.querySelector('.d-error'); e.textContent = msg; e.hidden = false; }
+  modalEl.querySelector('.d-cancel').addEventListener('click', closeModal);
+  modalEl.addEventListener('click', (e) => { if (e.target === modalEl) closeModal(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modalEl.hidden) closeModal(); });
+  modalEl.querySelector('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!modalSubmit) return;
+    const ok = modalEl.querySelector('.d-ok'); ok.disabled = true;
+    try { if ((await modalSubmit(e.target)) !== false) closeModal(); }
+    catch (err) { modalError(dbError(err)); }
+    finally { ok.disabled = false; }
+  });
+
+  // Turn database error codes into plain words
+  function dbError(err) {
+    const code = err?.code, m = String(err?.message || err || '');
+    if (code === '23505') return 'That name is already used. Choose a different one.';
+    if (code === '23503') return 'This is still in use elsewhere, so it can\u2019t be removed. Switch it off instead.';
+    if (code === '42501' || /row-level security/i.test(m)) return 'Your role isn\u2019t allowed to do this.';
+    if (code === '23514') return 'One of the values isn\u2019t allowed. Check the form.';
+    return friendlyError(err);
+  }
+
+  // Money in rufiyaa: 600 -> "MVR 600", 99.5 -> "MVR 99.50"
+  const money = (n) => 'MVR ' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2 });
+
+  // The shared toolkit other files (setup.js, members.js...) use
+  window.Gym = {
+    db, state, esc, toast, money, dbError, openModal, closeModal, modalError, ROLE_NAMES,
+    page: (id, render) => { PAGES[id] = render; },
+    loadGymName,
+    refresh: () => route()
+  };
 
   // =====================================================================
   // START-UP
