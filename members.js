@@ -152,10 +152,10 @@
           : '<p class="sub">No active door pass.</p>'}
         </section>
       </div>
-      <section class="card" style="margin-top:16px"><h2>Packages</h2>
+      <section class="card" style="margin-top:16px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h2>Packages</h2>${canEdit() ? `<a class="btn" href="#sales/new/${esc(mem.id)}">Sell package</a>` : ''}</div>
         ${ships.length ? `<div class="table-wrap"><table><thead><tr><th>Package</th><th>From</th><th>To</th><th>Status</th></tr></thead><tbody>
           ${ships.map((s) => `<tr><td>${esc(s.plans?.name)}</td><td>${esc(fmtDate(s.start_date))}</td><td>${esc(fmtDate(s.end_date))}${s.visits_left != null ? ` · ${esc(s.visits_left)} visits left` : ''}</td><td>${esc(s.status)}</td></tr>`).join('')}
-          </tbody></table></div>` : '<p class="sub">No packages yet. Selling packages arrives in Step 6.</p>'}
+          </tbody></table></div>` : '<p class="sub">No packages yet.</p>'}
       </section>
       <section class="card" style="margin-top:16px"><h2>Recent visits</h2>
         ${(visits.data || []).length ? `<ul class="plain">${visits.data.map((v) => `<li>${esc(new Date(v.checked_in_at).toLocaleString('en-GB', { timeZone: 'Indian/Maldives', dateStyle: 'medium', timeStyle: 'short' }))} · ${v.allowed ? 'let in' : 'refused'} (${esc(v.method)})</li>`).join('')}</ul>` : '<p class="sub">No visits yet. Check-in arrives in Step 7.</p>'}

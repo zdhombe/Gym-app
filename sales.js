@@ -324,13 +324,12 @@
     const { data, error } = await db.from('payments').select(PAYMENT_FIELDS).eq('id', id).maybeSingle();
     if (error || !data) { toast(error ? dbError(error) : 'Could not find that receipt.'); return; }
     const html = receiptHtml(data);
-    const form = openModal({
+    openModal({
       title: 'Receipt ' + data.receipt_no,
       body: html,
       submitLabel: 'Print',
       onSubmit: () => { printHtml(html, 'Receipt ' + data.receipt_no); return false; }   // false = keep it open
     });
-    form.querySelector('.d-cancel').textContent = 'Close';
   }
 
   // Print some HTML through a hidden frame (no new window needed)
