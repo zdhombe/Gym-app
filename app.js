@@ -83,6 +83,9 @@
     if (/fetch|network|failed to fetch/i.test(m)) return 'Can’t reach the server. Check your internet connection.';
     if (/rate limit|too many/i.test(m)) return 'Too many attempts. Wait a minute and try again.';
     if (/isn\u2019t linked/.test(m)) return m;
+    if (/different from the old password|same_password/i.test(m)) return 'The new password must be different from your current one.';
+    if (/weak|at least \d+ characters|password should/i.test(m)) return 'That password is too weak. Use at least 8 characters with letters and numbers.';
+    if (/reauthenticat/i.test(m)) return 'For safety, log out and log in again, then change your password straight away.';
     return 'Something went wrong: ' + m;
   }
 
@@ -329,6 +332,41 @@
   };
 
   // =====================================================================
+  // PASSWORDS: change your own, or set a new one from a reset email
+  // =====================================================================
+  function passwordForm(recovering) {
+    openModal({
+      title: recovering ? 'Set a new password' : 'Change your password',
+      submitLabel: 'Save password',
+      body: `${recovering ? '<p class="note">You opened a password-reset link. Choose a new password to finish.</p>' : ''}
+        <label>New password<input type="password" name="pw1" autocomplete="new-password" required minlength="8"></label>
+        <label>Type it again<input type="password" name="pw2" autocomplete="new-password" required></label>
+        <p class="field-hint">At least 8 characters. Mix letters and numbers. Don\u2019t reuse a password from another site.</p>`,
+      onSubmit: async (f) => {
+        const pw = f.pw1.value;
+        if (pw.length < 8) { modalError('Use at least 8 characters.'); return false; }
+        if (!/[a-z]/i.test(pw) || !/\d/.test(pw)) { modalError('Use both letters and numbers.'); return false; }
+        if (pw !== f.pw2.value) { modalError('The two passwords don\u2019t match.'); return false; }
+        const { error } = await db.auth.updateUser({ password: pw });
+        if (error) throw error;
+        toast('Password changed. Use the new one next time you log in.');
+      }
+    });
+  }
+  $('#account').addEventListener('click', () => passwordForm(false));
+
+  $('#forgot').addEventListener('click', async () => {
+    const email = $('#login-email').value.trim(), box = $('#login-error');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      box.textContent = 'Type your email address above first, then press \u201cForgot your password?\u201d again.'; box.hidden = false; return;
+    }
+    const { error } = await db.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    if (error) { box.textContent = friendlyError(error); box.hidden = false; return; }
+    box.hidden = true;
+    toast('If that email has a login, a reset link is on its way. Check your inbox (and spam).');
+  });
+
+  // =====================================================================
   // START-UP
   // =====================================================================
   function updateOnline() { $('#offline').hidden = navigator.onLine; }
@@ -337,15 +375,19 @@
   updateOnline();
 
   // If the login expires or you log out in another tab, go back to the login screen
+  let recovering = false;
   db.auth.onAuthStateChange((event) => {
     if (event === 'SIGNED_OUT' && state.me) { state.me = null; showLogin(); }
+    if (event === 'PASSWORD_RECOVERY') recovering = true;   // arrived from a reset email
   });
 
   (async () => {
     try {
       const { data: { session } } = await db.auth.getSession();
-      if (session) await enterApp();
-      else showLogin();
+      if (session) {
+        await enterApp();
+        if (recovering) { recovering = false; passwordForm(true); }
+      } else showLogin();
     } catch (err) {
       showLogin();
       const box = $('#login-error'); box.textContent = friendlyError(err); box.hidden = false;

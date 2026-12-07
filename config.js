@@ -7,5 +7,5 @@
 window.GYM_CONFIG = {
   supabaseUrl: 'https://mlnaiyegftkyccvonpgh.supabase.co',
   supabaseKey: 'sb_publishable_CFECGfVC1a_80sjZGIEI8Q_qrnsGmmZ',
-  version: '0.5 (Step 5)'
+  version: '0.5.1 (Step 5 + passwords)'
 };
